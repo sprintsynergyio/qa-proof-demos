@@ -4,7 +4,7 @@ Small demo apps with **planted bugs** for [qa-core-proof](https://github.com/spr
 
 | App | Port | Pack | Status |
 |---|---|---|---|
-| `fin-demo` | 4010 | FinProof (`fin`) | planned Tue |
+| [`fin-demo`](fin-demo) | 4010 | FinProof (`fin`) | ready: clean PASS, 5 of 5 bugs caught |
 | `shop-demo` | 4020 | ShopProof (`shop`) | planned Wed |
 
 All data is synthetic. Test card numbers only (e.g. 4111 1111 1111 1111). No real customer data, ever.
