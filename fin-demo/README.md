@@ -11,7 +11,7 @@ Endpoints: `POST /transfers`, `POST /payments` (idempotency-key header), `POST /
 
 ## Gate: run QA-Core Proof clean and with each bug
 ```bash
-PROOF_CLI=/path/to/qa-core-proof/dist/cli.js node gate.mjs
+PROOF_CLI=/path/to/qa-core-proof/dist/cli.js node ../gate.mjs fin
 ```
 
 | BUGS | Verdict | Failed checks | Expected | Gate |

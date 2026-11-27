@@ -1,0 +1,158 @@
+// shop-demo: in-memory cart, checkout and orders API with planted bugs for QA-Core Proof.
+// Synthetic data only. No dependencies. Run: BUGS=race-oversell node server.mjs
+import { createServer } from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const PORT = Number(process.env.PORT ?? 4020);
+const BUGS = new Set((process.env.BUGS ?? '').split(',').map((s) => s.trim()).filter(Boolean));
+const KNOWN = ['tax-on-gross', 'stale-price', 'race-oversell', 'coupon-stack', 'double-restock'];
+for (const b of BUGS) if (!KNOWN.includes(b)) throw new Error(`Unknown bug "${b}". Known: ${KNOWN.join(', ')}`);
+
+const COUPONS = {
+  SAVE10: { exclusive: true, percent: 10 },
+  FIVEOFF: { exclusive: true, amount_minor: 500 },
+  SUMMER24: { exclusive: false, amount_minor: 1000, expired: true },
+};
+let s;
+function reset() {
+  s = {
+    prices: { sku_1: 2500, sku_2: 1000 },
+    inventory: { sku_1: { initial: 5, stock: 5, sold: 0 }, sku_2: { initial: 100, stock: 100, sold: 0 } },
+    carts: [],
+    orders: [],
+    payments: [],
+    seq: 0,
+  };
+}
+const id = (p) => `${p}_${++s.seq}`;
+
+// Totals: tax 10% of (subtotal - discount), rounded; shipping 500 below 5000 net, else free.
+function totals(items, coupons, { taxOnGross = false } = {}) {
+  const subtotal = items.reduce((t, i) => t + i.qty * i.unit_price_minor, 0);
+  let discount = 0;
+  for (const code of coupons) {
+    const c = COUPONS[code];
+    discount += c.percent ? Math.round((subtotal * c.percent) / 100) : c.amount_minor;
+  }
+  discount = Math.min(discount, subtotal);
+  const net = subtotal - discount;
+  const tax = Math.round(((taxOnGross ? subtotal : net) * 10) / 100);
+  const shipping = net < 5000 ? 500 : 0;
+  return { subtotal_minor: subtotal, discount_minor: discount, tax_minor: tax, shipping_minor: shipping, total_minor: net + tax + shipping };
+}
+// Carts show current prices.
+const priced = (cart) => cart.items.map((i) => ({ sku: i.sku, qty: i.qty, unit_price_minor: s.prices[i.sku] }));
+const view = (cart) => ({ id: cart.id, status: cart.status, items: priced(cart), coupons: cart.coupons, ...totals(priced(cart), cart.coupons) });
+
+function reserve(items) {
+  for (const i of items) if (s.inventory[i.sku].stock < i.qty) return false;
+  for (const i of items) {
+    s.inventory[i.sku].stock -= i.qty;
+    s.inventory[i.sku].sold += i.qty;
+  }
+  return true;
+}
+async function placeOrder(cart) {
+  const items = priced(cart);
+  if (BUGS.has('race-oversell')) {
+    // BUG: check, then wait (e.g. a payment call), then decrement: not atomic.
+    if (items.some((i) => s.inventory[i.sku].stock < i.qty)) return [409, { error: 'out of stock' }];
+    await sleep(50);
+    for (const i of items) {
+      s.inventory[i.sku].stock -= i.qty;
+      s.inventory[i.sku].sold += i.qty;
+    }
+  } else if (!reserve(items)) return [409, { error: 'out of stock' }];
+  const t = totals(items, cart.coupons, { taxOnGross: BUGS.has('tax-on-gross') });
+  const order = { id: id('ord'), cart_id: cart.id, status: 'paid', items, coupons: cart.coupons, ...t };
+  // BUG stale-price: charge uses the price captured when the item was added.
+  const charge = BUGS.has('stale-price') ? totals(cart.items, cart.coupons).total_minor : t.total_minor;
+  s.orders.push(order);
+  s.payments.push({ id: id('pay'), order_id: order.id, type: 'charge', amount_minor: charge });
+  cart.status = 'ordered';
+  return [201, order];
+}
+
+async function route(method, path, body) {
+  let m;
+  if (method === 'POST' && path === '/__reset') return reset(), [204];
+  if (method === 'GET' && path === '/coupons') return [200, { coupons: COUPONS }];
+  if (method === 'GET' && path === '/inventory') return [200, { inventory: s.inventory }];
+  if (method === 'GET' && path === '/carts') return [200, { carts: s.carts.map(view) }];
+  if (method === 'GET' && path === '/orders') return [200, { orders: s.orders }];
+  if (method === 'GET' && path === '/payments') return [200, { payments: s.payments }];
+  if (method === 'POST' && path === '/admin/prices') {
+    if (!(body.sku in s.prices) || !Number.isInteger(body.price_minor)) return [422, { error: 'bad price' }];
+    s.prices[body.sku] = body.price_minor;
+    return [200, { sku: body.sku, price_minor: body.price_minor }];
+  }
+  if (method === 'POST' && path === '/carts') {
+    const cart = { id: id('cart'), status: 'open', items: [], coupons: [] };
+    s.carts.push(cart);
+    return [201, view(cart)];
+  }
+  if ((m = path.match(/^\/carts\/([^/]+)(\/items|\/coupons)?$/))) {
+    const cart = s.carts.find((c) => c.id === m[1]);
+    if (!cart) return [404, { error: 'cart not found' }];
+    if (method === 'GET' && !m[2]) return [200, view(cart)];
+    if (method === 'POST' && m[2] === '/items') {
+      if (!(body.sku in s.prices) || !Number.isInteger(body.qty) || body.qty < 1) return [422, { error: 'bad item' }];
+      cart.items.push({ sku: body.sku, qty: body.qty, unit_price_minor: s.prices[body.sku] });
+      return [201, view(cart)];
+    }
+    if (method === 'POST' && m[2] === '/coupons') {
+      const c = COUPONS[body.code];
+      if (!c) return [422, { error: 'unknown coupon' }];
+      if (c.expired) return [422, { error: 'coupon expired' }];
+      if (cart.coupons.includes(body.code)) return [422, { error: 'coupon already applied' }];
+      if (!BUGS.has('coupon-stack') && c.exclusive && cart.coupons.some((k) => COUPONS[k].exclusive)) return [422, { error: 'cannot combine exclusive coupons' }];
+      cart.coupons.push(body.code);
+      return [201, view(cart)];
+    }
+  }
+  if (method === 'POST' && path === '/checkout') {
+    const cart = s.carts.find((c) => c.id === body.cart_id);
+    if (!cart || cart.status !== 'open' || !cart.items.length) return [422, { error: 'cart not ready' }];
+    return placeOrder(cart);
+  }
+  if (method === 'POST' && path === '/buy-now') {
+    if (!(body.sku in s.prices) || !Number.isInteger(body.qty) || body.qty < 1) return [422, { error: 'bad item' }];
+    const cart = { id: id('cart'), status: 'open', items: [{ sku: body.sku, qty: body.qty, unit_price_minor: s.prices[body.sku] }], coupons: [] };
+    s.carts.push(cart);
+    return placeOrder(cart);
+  }
+  if (method === 'POST' && (m = path.match(/^\/orders\/([^/]+)\/cancel$/))) {
+    const o = s.orders.find((x) => x.id === m[1]);
+    if (!o) return [404, { error: 'order not found' }];
+    if (o.status === 'cancelled' && !BUGS.has('double-restock')) return [409, { error: 'already cancelled' }];
+    // BUG double-restock: a repeated cancel restocks and refunds again.
+    for (const i of o.items) {
+      s.inventory[i.sku].stock += i.qty;
+      if (o.status !== 'cancelled') s.inventory[i.sku].sold -= i.qty;
+    }
+    const paid = s.payments.filter((p) => p.order_id === o.id && p.type === 'charge').reduce((t, p) => t + p.amount_minor, 0);
+    s.payments.push({ id: id('ref'), order_id: o.id, type: 'refund', amount_minor: paid });
+    o.status = 'cancelled';
+    return [200, o];
+  }
+  return [404, { error: 'not found' }];
+}
+
+reset();
+createServer((req, res) => {
+  let raw = '';
+  req.on('data', (c) => (raw += c));
+  req.on('end', async () => {
+    const send = ([status, body]) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(body === undefined ? '' : JSON.stringify(body));
+    };
+    let body = {};
+    try {
+      body = raw ? JSON.parse(raw) : {};
+    } catch {
+      return send([400, { error: 'invalid JSON' }]);
+    }
+    send(await route(req.method, new URL(req.url, 'http://x').pathname, body));
+  });
+}).listen(PORT, '127.0.0.1', () => console.log(`shop-demo on http://127.0.0.1:${PORT} bugs=[${[...BUGS].join(',')}]`));
