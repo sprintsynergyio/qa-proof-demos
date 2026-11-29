@@ -1,0 +1,36 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+env:
+  # Engine branch to test against. Switch to main once qa-core-proof PR #1 is merged.
+  PROOF_REF: feat/engine-v0.1
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check PROOF_REPO_TOKEN
+        env: { T: '${{ secrets.PROOF_REPO_TOKEN }}' }
+        run: |
+          if [ -z "$T" ]; then
+            echo "::error::Secret PROOF_REPO_TOKEN is missing. Add a fine-grained token with read access to sprintsynergyio/qa-core-proof (Contents: read)."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: sprintsynergyio/qa-core-proof
+          ref: ${{ env.PROOF_REF }}
+          token: ${{ secrets.PROOF_REPO_TOKEN }}
+          path: qa-core-proof
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Build engine
+        working-directory: qa-core-proof
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: Gate (fin + shop, 3 repeats)
+        run: PROOF_CLI=qa-core-proof/dist/cli.js node gate.mjs all 3 | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
