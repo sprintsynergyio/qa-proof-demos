@@ -4,7 +4,11 @@ import { createServer } from 'node:http';
 
 const PORT = Number(process.env.PORT ?? 4010);
 const BUGS = new Set((process.env.BUGS ?? '').split(',').map((s) => s.trim()).filter(Boolean));
-const KNOWN = ['unbalanced-ledger', 'double-charge', 'float-rounding', 'over-refund', 'pan-in-logs'];
+const KNOWN = ['unbalanced-ledger', 'double-charge', 'float-rounding', 'over-refund', 'pan-in-logs', 'idor'];
+// Demo users (x-user header). Requests without x-user act as the operator (demo simplification).
+const OWNERS = { acc_1: 'alice', acc_2: 'bob' };
+// BUG idor: account reads and transfers do not check that the caller owns the account.
+const canUse = (user, account) => user === undefined || BUGS.has('idor') || OWNERS[account] === user;
 for (const b of BUGS) if (!KNOWN.includes(b)) throw new Error(`Unknown bug "${b}". Known: ${KNOWN.join(', ')}`);
 
 let state;
@@ -28,7 +32,8 @@ const id = (p) => `${p}_${++state.seq}`;
 const last4 = (pan) => String(pan).replace(/\D/g, '').slice(-4);
 const log = (line) => state.logs.push(`${new Date().toISOString()} ${line}`);
 
-function transfer({ from, to, amount_minor: amount }) {
+function transfer({ from, to, amount_minor: amount }, user) {
+  if (!canUse(user, from)) return [403, { error: 'not your account' }];
   if (!Number.isInteger(amount) || amount <= 0) return [422, { error: 'amount_minor must be a positive integer' }];
   const txId = id('tx');
   const fee = amount * 0.015;
@@ -99,8 +104,15 @@ createServer((req, res) => {
     }
     const url = new URL(req.url, 'http://x');
     const m = url.pathname.match(/^\/payments\/([^/]+)\/refunds$/);
+    const a = url.pathname.match(/^\/accounts\/([^/]+)(\/transactions)?$/);
+    const user = req.headers['x-user'];
     if (req.method === 'POST' && url.pathname === '/__reset') return reset(), send([204]);
-    if (req.method === 'POST' && url.pathname === '/transfers') return send(transfer(body));
+    if (req.method === 'POST' && url.pathname === '/transfers') return send(transfer(body, user));
+    if (req.method === 'GET' && a) {
+      if (!(a[1] in OWNERS) || !canUse(user, a[1])) return send([404, { error: 'account not found' }]);
+      const view = { id: a[1], owner: OWNERS[a[1]], balance_minor: state.balances[a[1]] };
+      return send([200, a[2] ? { ...view, entries: state.ledger.filter((e) => e.account === a[1]) } : view]);
+    }
     if (req.method === 'POST' && url.pathname === '/payments') return send(pay(body, req.headers['idempotency-key']));
     if (req.method === 'POST' && m) return send(refund(m[1], body));
     if (req.method === 'GET' && url.pathname === '/accounts') return send([200, { accounts: state.balances }]);

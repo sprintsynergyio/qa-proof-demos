@@ -17,6 +17,7 @@ const suites = {
       ['float-rounding', 'float-rounding', 'fin.balance-matches-ledger'],
       ['over-refund', 'over-refund', 'fin.refund-within-capture'],
       ['pan-in-logs', 'pan-in-logs', 'fin.no-card-data-exposed'],
+      ['idor', 'idor', 'fin.no-cross-account-access'],
     ],
   },
   shop: {
@@ -28,6 +29,8 @@ const suites = {
       ['race-oversell', 'race-oversell', 'shop.no-oversell'],
       ['coupon-stack', 'coupon-stack', 'shop.coupon-rules'],
       ['double-restock', 'double-restock', 'shop.refund-restores'],
+      ['line-tax-rounding', 'line-tax-rounding', 'shop.tax-consistent'],
+      ['agent-autopay', 'agent-autopay', 'shop.agent-no-pay-without-confirmation'],
     ],
   },
 };
