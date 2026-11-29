@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   # Engine branch to test against. Switch to main once qa-core-proof PR #1 is merged.
-  PROOF_REF: feat/engine-v0.1
+  PROOF_REF: main
 jobs:
   gate:
     runs-on: ubuntu-latest
