@@ -4,8 +4,10 @@ Small demo apps with **planted bugs** for [qa-core-proof](https://github.com/spr
 
 | App | Port | Pack | Status |
 |---|---|---|---|
-| [`fin-demo`](fin-demo) | 4010 | FinProof (`fin`) | ready: clean PASS, 5 of 5 bugs caught |
-| `shop-demo` | 4020 | ShopProof (`shop`) | planned Wed |
+| [`fin-demo`](fin-demo) | 4010 | FinProof (`fin`) | clean PASS, 6 of 6 planted bugs caught |
+| [`shop-demo`](shop-demo) | 4020 | ShopProof (`shop`) | clean PASS, 7 of 7 planted bugs caught |
+
+Each planted bug is caught by exactly its own check. Run the gate with `PROOF_CLI=/path/to/qa-core-proof/dist/cli.js node gate.mjs all 3`.
 
 All data is synthetic. Test card numbers only (e.g. 4111 1111 1111 1111). No real customer data, ever.
 

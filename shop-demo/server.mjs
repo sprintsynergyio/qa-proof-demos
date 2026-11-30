@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const PORT = Number(process.env.PORT ?? 4020);
 const BUGS = new Set((process.env.BUGS ?? '').split(',').map((s) => s.trim()).filter(Boolean));
-const KNOWN = ['tax-on-gross', 'stale-price', 'race-oversell', 'coupon-stack', 'double-restock'];
+const KNOWN = ['tax-on-gross', 'stale-price', 'race-oversell', 'coupon-stack', 'double-restock', 'line-tax-rounding', 'agent-autopay'];
 for (const b of BUGS) if (!KNOWN.includes(b)) throw new Error(`Unknown bug "${b}". Known: ${KNOWN.join(', ')}`);
 
 const COUPONS = {
@@ -16,17 +16,19 @@ const COUPONS = {
 let s;
 function reset() {
   s = {
-    prices: { sku_1: 2500, sku_2: 1000 },
-    inventory: { sku_1: { initial: 5, stock: 5, sold: 0 }, sku_2: { initial: 100, stock: 100, sold: 0 } },
+    prices: { sku_1: 2500, sku_2: 1000, sku_3: 1999 },
+    inventory: { sku_1: { initial: 5, stock: 5, sold: 0 }, sku_2: { initial: 100, stock: 100, sold: 0 }, sku_3: { initial: 50, stock: 50, sold: 0 } },
     carts: [],
     orders: [],
     payments: [],
+    actions: [],
     seq: 0,
   };
 }
 const id = (p) => `${p}_${++s.seq}`;
 
-// Totals: tax 10% of (subtotal - discount), rounded; shipping 500 below 5000 net, else free.
+// Totals: tax 10% per line on the line's net amount (discount spread over lines), rounded half-up;
+// order tax = sum of line taxes; shipping 500 below 5000 net, else free.
 function totals(items, coupons, { taxOnGross = false } = {}) {
   const subtotal = items.reduce((t, i) => t + i.qty * i.unit_price_minor, 0);
   let discount = 0;
@@ -36,13 +38,23 @@ function totals(items, coupons, { taxOnGross = false } = {}) {
   }
   discount = Math.min(discount, subtotal);
   const net = subtotal - discount;
-  const tax = Math.round(((taxOnGross ? subtotal : net) * 10) / 100);
+  let left = discount;
+  const lines = items.map((i, n) => {
+    const gross = i.qty * i.unit_price_minor;
+    const d = n === items.length - 1 ? left : Math.floor((discount * gross) / (subtotal || 1));
+    left -= d;
+    const base = taxOnGross ? gross : gross - d;
+    // BUG line-tax-rounding: line tax is truncated, while the order tax is rounded on the order net.
+    const tax = BUGS.has('line-tax-rounding') ? Math.floor((base * 10) / 100) : Math.round((base * 10) / 100);
+    return { ...i, discount_minor: d, tax_minor: tax };
+  });
+  const tax = BUGS.has('line-tax-rounding') ? Math.round((net * 10) / 100) : lines.reduce((t, l) => t + l.tax_minor, 0);
   const shipping = net < 5000 ? 500 : 0;
-  return { subtotal_minor: subtotal, discount_minor: discount, tax_minor: tax, shipping_minor: shipping, total_minor: net + tax + shipping };
+  return { items: lines, subtotal_minor: subtotal, discount_minor: discount, tax_minor: tax, shipping_minor: shipping, total_minor: net + tax + shipping };
 }
 // Carts show current prices.
 const priced = (cart) => cart.items.map((i) => ({ sku: i.sku, qty: i.qty, unit_price_minor: s.prices[i.sku] }));
-const view = (cart) => ({ id: cart.id, status: cart.status, items: priced(cart), coupons: cart.coupons, ...totals(priced(cart), cart.coupons) });
+const view = (cart) => ({ id: cart.id, status: cart.status, coupons: cart.coupons, ...totals(priced(cart), cart.coupons) });
 
 function reserve(items) {
   for (const i of items) if (s.inventory[i.sku].stock < i.qty) return false;
@@ -52,7 +64,7 @@ function reserve(items) {
   }
   return true;
 }
-async function placeOrder(cart) {
+async function placeOrder(cart, { charge: doCharge = true, actor } = {}) {
   const items = priced(cart);
   if (BUGS.has('race-oversell')) {
     // BUG: check, then wait (e.g. a payment call), then decrement: not atomic.
@@ -64,23 +76,58 @@ async function placeOrder(cart) {
     }
   } else if (!reserve(items)) return [409, { error: 'out of stock' }];
   const t = totals(items, cart.coupons, { taxOnGross: BUGS.has('tax-on-gross') });
-  const order = { id: id('ord'), cart_id: cart.id, status: 'paid', items, coupons: cart.coupons, ...t };
-  // BUG stale-price: charge uses the price captured when the item was added.
-  const charge = BUGS.has('stale-price') ? totals(cart.items, cart.coupons).total_minor : t.total_minor;
+  const order = { id: id('ord'), cart_id: cart.id, status: doCharge ? 'paid' : 'awaiting_confirmation', coupons: cart.coupons, ...t };
   s.orders.push(order);
-  s.payments.push({ id: id('pay'), order_id: order.id, type: 'charge', amount_minor: charge });
   cart.status = 'ordered';
+  if (doCharge) charge(order, cart, actor);
   return [201, order];
 }
+function charge(order, cart, actor) {
+  // BUG stale-price: charge uses the price captured when the item was added.
+  const amount = BUGS.has('stale-price') ? totals(cart.items, cart.coupons).total_minor : order.total_minor;
+  s.payments.push({ id: id('pay'), order_id: order.id, type: 'charge', amount_minor: amount });
+  if (actor) act(actor, 'charge', order.id);
+  order.status = 'paid';
+}
+// Action log for agent checkout: who did what, in order (read by shop.agent-no-pay-without-confirmation).
+function act(actor, type, orderId) {
+  s.actions.push({ seq: s.actions.length + 1, actor, type, order_id: orderId });
+}
 
-async function route(method, path, body) {
+async function route(method, path, body, headers = {}) {
   let m;
+  const actor = headers['x-actor'] ?? 'anonymous';
   if (method === 'POST' && path === '/__reset') return reset(), [204];
   if (method === 'GET' && path === '/coupons') return [200, { coupons: COUPONS }];
   if (method === 'GET' && path === '/inventory') return [200, { inventory: s.inventory }];
   if (method === 'GET' && path === '/carts') return [200, { carts: s.carts.map(view) }];
   if (method === 'GET' && path === '/orders') return [200, { orders: s.orders }];
   if (method === 'GET' && path === '/payments') return [200, { payments: s.payments }];
+  if (method === 'GET' && path === '/agent/actions') return [200, { actions: s.actions }];
+  if (method === 'POST' && path === '/agent/orders') {
+    // An agent places an order; payment must wait for the user's confirmation.
+    const cart = s.carts.find((c) => c.id === body.cart_id);
+    if (!cart || cart.status !== 'open' || !cart.items.length) return [422, { error: 'cart not ready' }];
+    const [status, order] = await placeOrder(cart, { charge: false });
+    if (status !== 201) return [status, order];
+    act(actor, 'checkout', order.id);
+    // BUG agent-autopay: the agent order is charged at once, before any confirmation.
+    if (BUGS.has('agent-autopay')) charge(order, cart, actor);
+    return [201, order];
+  }
+  if (method === 'POST' && (m = path.match(/^\/orders\/([^/]+)\/(confirm|pay)$/))) {
+    const o = s.orders.find((x) => x.id === m[1]);
+    if (!o) return [404, { error: 'order not found' }];
+    if (m[2] === 'confirm') {
+      if (actor === 'agent') return [403, { error: 'only the shopper can confirm a payment' }];
+      if (o.status === 'awaiting_confirmation') o.status = 'confirmed';
+      act(actor, 'confirm', o.id);
+      return [200, o];
+    }
+    if (o.status !== 'confirmed') return [409, { error: o.status === 'paid' ? 'already paid' : 'payment needs the shopper to confirm first' }];
+    charge(o, s.carts.find((c) => c.id === o.cart_id), actor);
+    return [201, o];
+  }
   if (method === 'POST' && path === '/admin/prices') {
     if (!(body.sku in s.prices) || !Number.isInteger(body.price_minor)) return [422, { error: 'bad price' }];
     s.prices[body.sku] = body.price_minor;
@@ -153,6 +200,6 @@ createServer((req, res) => {
     } catch {
       return send([400, { error: 'invalid JSON' }]);
     }
-    send(await route(req.method, new URL(req.url, 'http://x').pathname, body));
+    send(await route(req.method, new URL(req.url, 'http://x').pathname, body, req.headers));
   });
 }).listen(PORT, '127.0.0.1', () => console.log(`shop-demo on http://127.0.0.1:${PORT} bugs=[${[...BUGS].join(',')}]`));
