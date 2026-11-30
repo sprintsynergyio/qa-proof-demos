@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 env:
-  # Engine branch to test against. TEMPORARY: feat/v0.2 (qa-core-proof v0.2 PR). Set back to main after that PR is merged.
-  PROOF_REF: feat/v0.2
+  # Engine branch to test against.
+  PROOF_REF: main
 jobs:
   gate:
     runs-on: ubuntu-latest
