@@ -1,6 +1,6 @@
 # Demo apps plan
 
-Status: v0.1 (5 bugs per app) shipped Nov 29; v0.2 added `idor`, `line-tax-rounding` and `agent-autopay` (see each app's README for the current endpoints and bugs). The schedule below is the original v0.1 plan, kept for history.
+Status: v0.1 (5 bugs per app) shipped Nov 29; v0.2 added `idor`, `line-tax-rounding` and `agent-autopay` (see each app's README for the current endpoints and bugs). v0.3 adds `care-demo` (experimental CareProof target, port 4030, 3 bugs: `cross-patient`, `phi-in-logs`, `unaudited-read`; see care-demo/README.md). The schedule below is the original v0.1 plan, kept for history.
 
 Common design: plain Node 22 (no dependencies), no database (in-memory state), `POST /__reset` restores seed data, read-only state endpoints for Proof to observe. Bugs are toggled with env `BUGS=name1,name2` (default: none). Each app ships `proof.yaml` and a script that runs Proof once clean and once per bug, asserting the expected verdicts (this is our release gate: 100% of planted bugs caught).
 

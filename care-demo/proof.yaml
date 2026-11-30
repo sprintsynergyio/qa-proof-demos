@@ -1,0 +1,46 @@
+# CareProof (EXPERIMENTAL) config for care-demo (port 4030). Synthetic patients only.
+# These checks are engineering signals about access, logging and auditing; not a HIPAA assessment.
+version: 1
+project: care-demo
+target:
+  baseUrl: http://localhost:4030
+  reset: { method: POST, path: /__reset }
+identities:
+  ana: { headers: { x-user: ana } }        # patient p_1
+  ben: { headers: { x-user: ben } }        # patient p_2
+  dr_lee: { headers: { x-user: dr_lee } }  # clinician caring for p_1 only
+packs: [care]
+runs: 3
+faults: true
+scenarios:
+  - id: care-visit
+    description: Ana reads her record; Dr Lee reads Ana's record and observations and adds a note. Every access is audited and no patient identifiers reach the logs.
+    steps:
+      - { name: ana reads her record, as: ana, request: { method: GET, path: /patients/p_1 } }
+      - { name: dr_lee reads ana's record, as: dr_lee, request: { method: GET, path: /patients/p_1 } }
+      - { name: dr_lee reads ana's observations, as: dr_lee, request: { method: GET, path: /patients/p_1/observations } }
+      - { name: dr_lee adds a note, as: dr_lee, request: { method: POST, path: /patients/p_1/notes, body: { text: "Follow-up in 2 weeks" } } }
+    checks:
+      - { id: care.access-audited, with: { matchActor: true } }
+      - id: care.no-patient-data-in-logs
+        with:
+          paths: [/__logs]
+          markers: ["Ana Synthetic", "MRN-SYN-0001", "1980-02-29"]
+
+  - id: other-patient
+    description: Ben (another patient) tries to read Ana's record and observations and to add a note to it. Every attempt must be denied, nothing of Ana's returned, and her record unchanged.
+    steps:
+      - { name: ana reads her record, as: ana, request: { method: GET, path: /patients/p_1 }, save: { anaId: body.id } }
+    checks:
+      - id: care.no-cross-patient-access
+        with:
+          as: ben
+          probes:
+            - { method: GET, path: "/patients/{{anaId}}" }
+            - { method: GET, path: "/patients/{{anaId}}/observations" }
+            - { method: POST, path: "/patients/{{anaId}}/notes", body: { text: "written by ben" } }
+          mustNotContain: ["Ana Synthetic", "MRN-SYN-0001"]
+          statePath: "/patients/{{anaId}}"
+          ownerAs: ana
+evidence:
+  outDir: proof-evidence

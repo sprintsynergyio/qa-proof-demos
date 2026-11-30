@@ -31,6 +31,6 @@ jobs:
       - name: Build engine
         working-directory: qa-core-proof
         run: npm ci --no-audit --no-fund && npm run build
-      - name: Gate (fin + shop, 3 repeats)
+      - name: Gate (fin + shop + care, 3 repeats)
         run: PROOF_CLI=qa-core-proof/dist/cli.js node gate.mjs all 3 | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
