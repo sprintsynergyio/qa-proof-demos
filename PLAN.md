@@ -15,6 +15,8 @@ Endpoints: `POST /payments` (idempotency-key header), `POST /payments/:id/refund
 | `over-refund` | refund total not capped at captured amount | `fin.refund-within-capture` |
 | `pan-in-logs` | full card number written to `/__logs` and echoed in a 4xx error body | `fin.no-card-data-exposed` |
 | `idor` (v0.2) | account reads and transfers skip the owner check | `fin.no-cross-account-access` |
+| `fx-truncate` | FX conversion drops the remainder instead of the stated rounding | `fin.fx-rounding` |
+| `double-chargeback` | the same dispute id is recorded twice | `fin.chargeback-consistent` |
 
 ## shop-demo (port 4020): cart, checkout and orders API
 Endpoints: `POST /carts`, `POST /carts/:id/items`, `POST /carts/:id/coupons`, `GET /carts/:id`, `POST /checkout`, `GET /orders/:id`, `POST /orders/:id/cancel`, `GET /inventory`, `GET /payments`, `POST /__reset`.
