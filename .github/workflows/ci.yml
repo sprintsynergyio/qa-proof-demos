@@ -7,8 +7,8 @@ permissions:
   contents: read
 env:
   # Engine branch that contains the checks this demo exercises.
-  # The 0.4.0 stack updates this ref. After 0.4.0 is on main, set it back to main.
-  PROOF_REF: cursor/careproof-fhir-29cd
+  # After qa-core-proof 0.4.0 is merged to main, set this back to main.
+  PROOF_REF: cursor/release-0-4-0-29cd
 jobs:
   gate:
     runs-on: ubuntu-latest
