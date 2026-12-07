@@ -28,6 +28,9 @@ Endpoints: `POST /carts`, `POST /carts/:id/items`, `POST /carts/:id/coupons`, `G
 | `double-restock` | cancel restores stock twice and refunds twice when called twice | `shop.refund-restores` |
 | `line-tax-rounding` (v0.2) | line taxes truncated while the order tax is rounded on the order | `shop.tax-consistent` |
 | `agent-autopay` (v0.2) | agent orders are charged before the shopper confirms | `shop.agent-no-pay-without-confirmation` |
+| `double-period` | renewing a subscription bills the same period again | `shop.subscription-consistent` |
+| `proration-trunc` | a 15/30 proration is truncated instead of rounded half-up | `shop.subscription-consistent` |
+| `partial-remainder` | a partial refund records the refund as the remainder | `shop.partial-refund` |
 
 ## Schedule (v0.1, done)
 - Tue: fin-demo + FinProof checks; clean run PASS, each bug FAIL.

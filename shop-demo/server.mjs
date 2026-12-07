@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const PORT = Number(process.env.PORT ?? 4020);
 const BUGS = new Set((process.env.BUGS ?? '').split(',').map((s) => s.trim()).filter(Boolean));
-const KNOWN = ['tax-on-gross', 'stale-price', 'race-oversell', 'coupon-stack', 'double-restock', 'line-tax-rounding', 'agent-autopay'];
+const KNOWN = ['tax-on-gross', 'stale-price', 'race-oversell', 'coupon-stack', 'double-restock', 'line-tax-rounding', 'agent-autopay', 'double-period', 'proration-trunc', 'partial-remainder'];
 for (const b of BUGS) if (!KNOWN.includes(b)) throw new Error(`Unknown bug "${b}". Known: ${KNOWN.join(', ')}`);
 
 const COUPONS = {
@@ -13,6 +13,26 @@ const COUPONS = {
   FIVEOFF: { exclusive: true, amount_minor: 500 },
   SUMMER24: { exclusive: false, amount_minor: 1000, expired: true },
 };
+const PLANS = { monthly: { price_minor: 999, currency: 'USD' } };
+const PERIOD = '2026-12';
+function nextPeriod(period) {
+  const [y, m] = period.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + 1, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+// Integer half-up. 999 × 15/30 = 499.5 → 500. BUG proration-trunc drops the remainder (499).
+function halfUp(num, den) {
+  const q = Math.trunc(num / den);
+  const r = num % den;
+  return r * 2 >= den ? q + 1 : q;
+}
+function invoice(sub, period, prorated) {
+  if (!prorated) return { period, amount_minor: sub.price_minor, currency: sub.currency };
+  const numerator = 15;
+  const denominator = 30;
+  const amount = BUGS.has('proration-trunc') ? Math.floor((sub.price_minor * numerator) / denominator) : halfUp(sub.price_minor * numerator, denominator);
+  return { period, amount_minor: amount, currency: sub.currency, prorated: true, prorate_numerator: numerator, prorate_denominator: denominator, rounding: 'half-up' };
+}
 let s;
 function reset() {
   s = {
@@ -22,6 +42,7 @@ function reset() {
     orders: [],
     payments: [],
     actions: [],
+    subscriptions: [],
     seq: 0,
   };
 }
@@ -104,6 +125,30 @@ async function route(method, path, body, headers = {}) {
   if (method === 'GET' && path === '/orders') return [200, { orders: s.orders }];
   if (method === 'GET' && path === '/payments') return [200, { payments: s.payments }];
   if (method === 'GET' && path === '/agent/actions') return [200, { actions: s.actions }];
+  if (method === 'GET' && path === '/subscriptions') return [200, { subscriptions: s.subscriptions }];
+  if (method === 'POST' && path === '/subscriptions') {
+    const plan = PLANS[body.plan];
+    if (!plan) return [422, { error: 'unknown plan' }];
+    const sub = { id: id('sub'), status: 'active', currency: plan.currency, price_minor: plan.price_minor, invoices: [] };
+    sub.invoices.push(invoice(sub, PERIOD, body.prorate === true));
+    s.subscriptions.push(sub);
+    return [201, sub];
+  }
+  if (method === 'POST' && (m = path.match(/^\/subscriptions\/([^/]+)\/(renew|cancel)$/))) {
+    const sub = s.subscriptions.find((x) => x.id === m[1]);
+    if (!sub) return [404, { error: 'subscription not found' }];
+    if (m[2] === 'cancel') {
+      if (sub.status === 'cancelled') return [409, { error: 'already cancelled' }];
+      sub.status = 'cancelled';
+      sub.cancel_period = sub.invoices.at(-1)?.period ?? PERIOD;
+      return [200, sub];
+    }
+    if (sub.status !== 'active') return [409, { error: 'subscription is not active' }];
+    const last = sub.invoices.at(-1)?.period ?? PERIOD;
+    // BUG double-period: renew bills the period that was just billed, instead of the next one.
+    sub.invoices.push(invoice(sub, BUGS.has('double-period') ? last : nextPeriod(last), false));
+    return [201, sub];
+  }
   if (method === 'POST' && path === '/agent/orders') {
     // An agent places an order; payment must wait for the user's confirmation.
     const cart = s.carts.find((c) => c.id === body.cart_id);
@@ -180,6 +225,26 @@ async function route(method, path, body, headers = {}) {
     const paid = s.payments.filter((p) => p.order_id === o.id && p.type === 'charge').reduce((t, p) => t + p.amount_minor, 0);
     s.payments.push({ id: id('ref'), order_id: o.id, type: 'refund', amount_minor: paid });
     o.status = 'cancelled';
+    return [200, o];
+  }
+  if (method === 'POST' && (m = path.match(/^\/orders\/([^/]+)\/partial-refund$/))) {
+    const o = s.orders.find((x) => x.id === m[1]);
+    if (!o) return [404, { error: 'order not found' }];
+    if (o.status !== 'paid' && o.status !== 'partially_refunded') return [409, { error: 'order cannot be partially refunded' }];
+    const line = o.items.find((i) => i.sku === body.sku);
+    if (!line || !Number.isInteger(body.qty) || body.qty < 1) return [422, { error: 'bad return' }];
+    const already = line.qty_returned ?? 0;
+    if (already + body.qty > line.qty) return [422, { error: 'return exceeds quantity' }];
+    line.qty_returned = already + body.qty;
+    const amount = body.qty * line.unit_price_minor;
+    s.payments.push({ id: id('ref'), order_id: o.id, type: 'refund', amount_minor: amount });
+    const charged = s.payments.filter((p) => p.order_id === o.id && p.type === 'charge').reduce((t, p) => t + p.amount_minor, 0);
+    const refunded = s.payments.filter((p) => p.order_id === o.id && p.type === 'refund').reduce((t, p) => t + p.amount_minor, 0);
+    o.status = 'partially_refunded';
+    // BUG partial-remainder: the recorded remainder is the refund itself, not charge minus refunds.
+    o.remaining_minor = BUGS.has('partial-remainder') ? amount : charged - refunded;
+    s.inventory[line.sku].stock += body.qty;
+    s.inventory[line.sku].sold -= body.qty;
     return [200, o];
   }
   return [404, { error: 'not found' }];
