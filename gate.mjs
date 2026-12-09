@@ -1,5 +1,5 @@
 // Release gate: clean app -> PASS; each planted bug -> FAIL caught by exactly its check.
-// Usage: PROOF_CLI=/path/to/qa-core-proof/dist/cli.js node gate.mjs [fin|shop|care|all] [repeat]
+// Usage: PROOF_CLI=/path/to/qa-core-proof/dist/cli.js node gate.mjs [fin|shop|care|ins|all] [repeat]
 import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +46,15 @@ const suites = {
       ['cross-patient', 'cross-patient', 'care.no-cross-patient-access'],
       ['phi-in-logs', 'phi-in-logs', 'care.no-patient-data-in-logs'],
       ['unaudited-read', 'unaudited-read', 'care.access-audited'],
+    ],
+  },
+  ins: {
+    port: '4040',
+    cases: [
+      ['(none)', '', 'all PASS'],
+      ['premium-before-discount', 'premium-before-discount', 'ins.premium-consistent'],
+      ['deductible-twice', 'deductible-twice', 'ins.claim-consistent'],
+      ['double-payout', 'double-payout', 'ins.payout-matches-claim'],
     ],
   },
 };

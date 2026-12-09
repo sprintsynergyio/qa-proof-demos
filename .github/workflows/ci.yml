@@ -8,7 +8,7 @@ permissions:
 env:
   # Engine branch that contains the checks this demo exercises.
   # The 0.4.0 stack updates this ref. After 0.4.0 is on main, set it back to main.
-  PROOF_REF: cursor/fin-fx-chargebacks-29cd
+  PROOF_REF: cursor/ins-proof-pack-29cd
 jobs:
   gate:
     runs-on: ubuntu-latest
@@ -32,6 +32,6 @@ jobs:
       - name: Build engine
         working-directory: qa-core-proof
         run: npm ci --no-audit --no-fund && npm run build
-      - name: Gate (fin + shop + care, 3 repeats)
+      - name: Gate (fin + shop + care + ins, 3 repeats)
         run: PROOF_CLI=qa-core-proof/dist/cli.js node gate.mjs all 3 | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
