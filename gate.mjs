@@ -31,6 +31,9 @@ const suites = {
       ['double-restock', 'double-restock', 'shop.refund-restores'],
       ['line-tax-rounding', 'line-tax-rounding', 'shop.tax-consistent'],
       ['agent-autopay', 'agent-autopay', 'shop.agent-no-pay-without-confirmation'],
+      ['double-period', 'double-period', 'shop.subscription-consistent'],
+      ['proration-trunc', 'proration-trunc', 'shop.subscription-consistent'],
+      ['partial-remainder', 'partial-remainder', 'shop.partial-refund'],
     ],
   },
   // CareProof is experimental; synthetic patients only.

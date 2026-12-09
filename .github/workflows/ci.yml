@@ -6,8 +6,9 @@ on:
 permissions:
   contents: read
 env:
-  # Engine branch to test against.
-  PROOF_REF: main
+  # Engine branch that contains the checks this demo exercises.
+  # The 0.4.0 stack updates this ref. After 0.4.0 is on main, set it back to main.
+  PROOF_REF: cursor/shop-subscriptions-partial-refunds-29cd
 jobs:
   gate:
     runs-on: ubuntu-latest
