@@ -38,7 +38,7 @@ const suites = {
       ['partial-remainder', 'partial-remainder', 'shop.partial-refund'],
     ],
   },
-  // CareProof is experimental; synthetic patients only.
+  // CareProof: synthetic patients only, FHIR-shaped resources.
   care: {
     port: '4030',
     cases: [
@@ -46,6 +46,7 @@ const suites = {
       ['cross-patient', 'cross-patient', 'care.no-cross-patient-access'],
       ['phi-in-logs', 'phi-in-logs', 'care.no-patient-data-in-logs'],
       ['unaudited-read', 'unaudited-read', 'care.access-audited'],
+      ['fhir-search-leak', 'fhir-search-leak', 'care.fhir-bundle-scoped'],
     ],
   },
   ins: {
