@@ -8,7 +8,7 @@ permissions:
 env:
   # Engine branch that contains the checks this demo exercises.
   # After qa-core-proof 0.4.0 is merged to main, set this back to main.
-  PROOF_REF: cursor/release-0-4-0-29cd
+  PROOF_REF: main
 jobs:
   gate:
     runs-on: ubuntu-latest
