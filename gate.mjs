@@ -18,6 +18,8 @@ const suites = {
       ['over-refund', 'over-refund', 'fin.refund-within-capture'],
       ['pan-in-logs', 'pan-in-logs', 'fin.no-card-data-exposed'],
       ['idor', 'idor', 'fin.no-cross-account-access'],
+      ['fx-truncate', 'fx-truncate', 'fin.fx-rounding'],
+      ['double-chargeback', 'double-chargeback', 'fin.chargeback-consistent'],
     ],
   },
   shop: {
